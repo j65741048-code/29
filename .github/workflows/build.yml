@@ -20,17 +20,36 @@ jobs:
         with:
           gradle-version: '9.9.1'
 
+      # The jar is only a valid NeoForge mod if it contains META-INF/neoforge.mods.toml.
+      # That file is generated from src/main/templates, so fail early if it is missing.
+      - name: Check mod metadata template exists
+        run: |
+          if [ ! -f src/main/templates/META-INF/neoforge.mods.toml ]; then
+            echo "::error::src/main/templates/META-INF/neoforge.mods.toml is missing. The jar would be 'not a valid mod file'."
+            exit 1
+          fi
+
       - name: Build
         run: |
           set -o pipefail
-          gradle build -Dorg.gradle.jvmargs=-Xmx3G --stacktrace --info 2>&1 | tee build.log
+          gradle clean build -Dorg.gradle.jvmargs=-Xmx3G --stacktrace --info 2>&1 | tee build.log
+
+      - name: Verify jar is a valid NeoForge mod
+        run: |
+          JAR=$(ls build/libs/loconautics_expansion-*.jar | grep -v -e '-sources' -e '-slim' | head -n 1)
+          echo "Checking $JAR"
+          unzip -l "$JAR" | grep -q 'META-INF/neoforge.mods.toml' || {
+            echo "::error::$JAR has no META-INF/neoforge.mods.toml, so NeoForge will say it is not a valid mod file."
+            exit 1
+          }
+          unzip -p "$JAR" META-INF/neoforge.mods.toml | head -n 30
 
       - name: Upload jar
         uses: actions/upload-artifact@v4
         with:
           name: Loconautics-Addon-Jar
           path: |
-            build/libs/*.jar
+            build/libs/loconautics_expansion-*.jar
             !build/libs/*-sources.jar
             !build/libs/*-slim.jar
           if-no-files-found: error

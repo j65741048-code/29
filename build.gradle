@@ -1,0 +1,159 @@
+plugins {
+    id 'java-library'
+    id 'net.neoforged.moddev' version '2.0.140'
+}
+
+// Versions and mod info
+ext {
+    minecraft_version = '1.21.1'
+    minecraft_version_range = '[1.21.1,1.22)'
+    neo_version = '21.1.265'
+    loader_version_range = '[2,)'
+    parchment_minecraft_version = '1.21.1'
+    parchment_mappings_version = '2024.11.17'
+    mod_id = 'loconautics_expansion'
+    mod_name = 'Loconautics Expansion'
+    mod_license = 'All Rights Reserved'
+    mod_version = '0.1.0'
+    mod_group_id = 'com.loconauticsexpansion'
+    create_version = '6.0.10-280'
+    ponder_version = '1.0.82'
+    flywheel_version = '1.0.6'
+    registrate_version = 'MC1.21-1.3.0+67'
+    loconautics_version = 'UFlwCsft'
+    sable_version = '2.0.6'
+    sable_companion_version = '1.6.0'
+    simulated_version = '1.3.2'
+    veil_version = '4.3.2'
+    aeronautics_version = '1.3.2+mc1.21.1'
+}
+
+repositories {
+    mavenCentral()
+    maven { url = 'https://maven.createmod.net' }            // Create, Ponder, Flywheel
+    maven { url = 'https://maven.ithundxr.dev/snapshots' }   // Registrate
+    maven { url = 'https://maven.blamejared.com' }           // JEI, Veil
+    maven { url = 'https://maven.parchmentmc.org' }
+
+    exclusiveContent {
+        forRepository { maven { url = 'https://maven.ryanhcode.dev/releases' } }
+        filter {
+            includeGroup 'dev.ryanhcode.sable'
+            includeGroup 'dev.ryanhcode.sable-companion'
+            includeGroup 'dev.simulated_team.simulated'
+        }
+    }
+    exclusiveContent {
+        forRepository { maven { url = 'https://api.modrinth.com/maven' } }
+        filter { includeGroup 'maven.modrinth' }
+    }
+    exclusiveContent {
+        forRepository { maven { url = 'https://cursemaven.com' } }
+        filter { includeGroup 'curse.maven' }
+    }
+    // Unused: Loconautics runs on Sable, not Valkyrien Skies
+    maven {
+        url = 'https://maven.valkyrienskies.org'
+        content { includeGroupByRegex 'org\\.valkyrienskies.*' }
+    }
+}
+
+version = mod_version
+group = mod_group_id
+base { archivesName = mod_id }
+java.toolchain.languageVersion = JavaLanguageVersion.of(21)
+
+neoForge {
+    version = neo_version
+    parchment {
+        minecraftVersion = parchment_minecraft_version
+        mappingsVersion = parchment_mappings_version
+    }
+    runs {
+        client { client() }
+        server {
+            server()
+            programArgument '--nogui'
+        }
+        data {
+            data()
+            programArguments.addAll '--mod', mod_id, '--all',
+                    '--output', file('src/generated/resources').absolutePath,
+                    '--existing', file('src/main/resources').absolutePath
+        }
+    }
+    mods {
+        "${mod_id}" { sourceSet(sourceSets.main) }
+    }
+}
+
+sourceSets.main.resources.srcDir 'src/generated/resources'
+
+configurations {
+    runtimeClasspath.extendsFrom localRuntime
+    sableBundle
+    aeroBundle
+}
+
+// Pull nested jars out of the Sable and Aeronautics bundles for compiling
+def extractNested = { String taskName, Configuration source, String pattern, String jarName ->
+    tasks.register(taskName, Copy) {
+        from({ source.collect { zipTree(it) } }) { include "META-INF/jarjar/${pattern}" }
+        eachFile { it.relativePath = new RelativePath(true, jarName) }
+        includeEmptyDirs = false
+        into layout.buildDirectory.dir("generated/${taskName}")
+    }
+}
+def sableRapier = extractNested('extractSableRapier', configurations.sableBundle,
+        'dev.ryanhcode.sable.sable-sable_rapier-*.jar', 'sable-rapier.jar')
+def aeronautics = extractNested('extractAeronautics', configurations.aeroBundle,
+        'dev.eriksonn.aeronautics.aeronautics-neoforge-*.jar', 'aeronautics-neoforge.jar')
+
+dependencies {
+    implementation("com.simibubi.create:create-${minecraft_version}:${create_version}:slim") { transitive = false }
+    implementation "net.createmod.ponder:ponder-neoforge:${ponder_version}+mc${minecraft_version}"
+    compileOnly "dev.engine-room.flywheel:flywheel-neoforge-api-${minecraft_version}:${flywheel_version}"
+    runtimeOnly "dev.engine-room.flywheel:flywheel-neoforge-${minecraft_version}:${flywheel_version}"
+    implementation "com.tterrag.registrate:Registrate:${registrate_version}"
+
+    implementation("maven.modrinth:loconautics:${loconautics_version}") { transitive = false }
+
+    implementation("dev.ryanhcode.sable:sable-neoforge-${minecraft_version}:${sable_version}") {
+        exclude group: 'com.tterrag.registrate', module: 'Registrate'
+    }
+    implementation "dev.ryanhcode.sable-companion:sable-companion-common-${minecraft_version}:${sable_companion_version}"
+    implementation("dev.simulated_team.simulated:simulated-neoforge-${minecraft_version}:${simulated_version}") { transitive = false }
+    implementation "foundry.veil:veil-neoforge-${minecraft_version}:${veil_version}"
+
+    sableBundle("dev.ryanhcode.sable:sable-neoforge-${minecraft_version}:${sable_version}") { transitive = false }
+    aeroBundle("maven.modrinth:oWaK0Q19:${aeronautics_version}") { transitive = false }
+    compileOnly fileTree(layout.buildDirectory.dir('generated/extractSableRapier')) { builtBy sableRapier }
+    compileOnly fileTree(layout.buildDirectory.dir('generated/extractAeronautics')) { builtBy aeronautics }
+}
+
+// Without this, a project with no Java sources can pass without resolving anything
+def verifyDependencies = tasks.register('verifyDependencies') {
+    inputs.files(configurations.compileClasspath, configurations.runtimeClasspath)
+    doLast { println 'All dependencies resolved.' }
+}
+tasks.named('check') { dependsOn verifyDependencies }
+
+def generateModMetadata = tasks.register('generateModMetadata', ProcessResources) {
+    def props = [
+            minecraft_version_range: minecraft_version_range,
+            neo_version            : neo_version,
+            loader_version_range   : loader_version_range,
+            mod_id                 : mod_id,
+            mod_name               : mod_name,
+            mod_license            : mod_license,
+            mod_version            : mod_version,
+    ]
+    inputs.properties props
+    expand props
+    from 'src/main/templates'
+    into layout.buildDirectory.dir('generated/sources/modMetadata')
+}
+sourceSets.main.resources.srcDir generateModMetadata
+neoForge.ideSyncTask generateModMetadata
+
+tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8' }
